@@ -451,13 +451,26 @@ class OhmeApiClient:
                 "temperature": None,
             }
 
-        session_id = self._last_rule.get("id")
-        if session_id is None:
-            session_id = self._next_session.get("id")
+        rule = self._last_rule
+        if rule.get("id") is None:
+            rule = self._next_session
+
+        # Like the Ohme app: only persist the change when the account has
+        # editable charge rules and the rule is not from a routine. Otherwise
+        # the rule only exists for this session and persisting it returns 404.
+        settings = await self._make_request("GET", "/v1/users/me/settings")
+        editable = (
+            settings.get("chargeRuleConfigTypeOverride") == "CHARGE_RULES_MANDATORY"
+            or settings.get("chargeRuleConfigType") == "CHARGE_RULES_SETTABLE"
+        )
+        from_routine = rule.get("ruleNameDisplay") not in (None, "DISPLAY_NOTHING")
+        persist = editable and not from_routine
+        recalculate = not persist or self.status is not ChargerStatus.UNPLUGGED
 
         await self._make_request(
             "PATCH",
-            f"/v2/users/me/charge-rules/{session_id}?persist=true&recalculateSession=true",
+            f"/v2/users/me/charge-rules/{rule.get('id')}"
+            f"?persist={str(persist).lower()}&recalculateSession={str(recalculate).lower()}",
             data=data,
         )
         return True
