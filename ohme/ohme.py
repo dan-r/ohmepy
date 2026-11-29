@@ -45,6 +45,7 @@ class OhmeApiClient:
 
         self.energy: float = 0.0
         self.battery: int = 0
+        self._vehicle_reading: Optional[tuple[str, BatteryReading]] = None
 
         self._capabilities: dict[str, bool | str | list[str]] = {}
         self._configuration: dict[str, bool | str] = {}
@@ -313,10 +314,29 @@ class OhmeApiClient:
 
     @property
     def battery_reading(self) -> Optional[BatteryReading]:
-        """Last state of charge read from the vehicle API."""
-        return self._battery_reading(
-            (self._charge_session.get("car") or {}).get("batterySoc")
-        )
+        """Last state of charge read from the vehicle API.
+
+        The newest reading that is not Ohme's estimate, from the session's
+        car, the session itself and the last vehicle refresh of the current
+        car. After unplugging, the session's car keeps the reading from the
+        end of that session.
+        """
+        readings = [
+            self._battery_reading(
+                (self._charge_session.get("car") or {}).get("batterySoc")
+            ),
+            self._battery_reading(self._charge_session.get("batterySoc")),
+        ]
+        current_vehicle_id = self._cars[0].get("id") if len(self._cars) > 0 else None
+        if self._vehicle_reading and self._vehicle_reading[0] == current_vehicle_id:
+            readings.append(self._vehicle_reading[1])
+        readings = [
+            r for r in readings if r is not None and r.source != "EXTRAPOLATION"
+        ]
+        if not readings:
+            return None
+        oldest = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+        return max(readings, key=lambda r: r.timestamp or oldest)
 
     @property
     def battery_estimate(self) -> Optional[BatteryReading]:
@@ -566,8 +586,11 @@ class OhmeApiClient:
         else:
             self.energy = 0
 
+        reading = self.battery_reading
         self.battery = (
-            ((resp.get("car") or {}).get("batterySoc") or {}).get("percent")
+            reading.percent
+            if reading is not None
+            else ((resp.get("car") or {}).get("batterySoc") or {}).get("percent")
             or (resp.get("batterySoc") or {}).get("percent")
             or 0
         )
@@ -623,6 +646,7 @@ class OhmeApiClient:
 
         battery = self._battery_reading(resp.get("soc"))
         if battery is not None:
+            self._vehicle_reading = (current_vehicle_id, battery)
             self.battery = battery.percent
         return battery
 

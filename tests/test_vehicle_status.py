@@ -91,3 +91,54 @@ class TestVehicleStatus(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ApiException):
             await client.async_update_vehicle_battery()
+
+    def test_unplugged_prefers_newest_api_reading(self):
+        # Seen 2026-11-29 after unplugging: the session's car keeps the
+        # reading from the end of the last session, batterySoc is fresh.
+        client = OhmeApiClient("test@example.com", "password")
+        old = {**CAR_SOC, "percent": 25.0, "timestamp": 1795901942000}
+        new = {**CAR_SOC, "percent": 1.0, "timestamp": 1795953066000}
+        client._charge_session = {"mode": "DISCONNECTED", "car": {"batterySoc": old}, "batterySoc": new}
+        self.assertEqual(client.battery_reading.percent, 1.0)
+
+    async def test_refresh_survives_charge_session_fetch(self):
+        client = OhmeApiClient("test@example.com", "password")
+        client._cars = [{"id": "car123"}]
+        old = {**CAR_SOC, "percent": 25.0, "timestamp": 1795901942000}
+        fresh = {**STATUS_RESP, "soc": {**STATUS_RESP["soc"], "percent": 1.0, "timestamp": 1795953066000}}
+        session = {"mode": "DISCONNECTED", "car": {"batterySoc": old}, "batterySoc": None}
+
+        async def fake(method, url, data=None, skip_json=False):
+            if "/api/status" in url:
+                return fresh
+            if url == "/v1/chargeSessions":
+                return [session]
+            return {"rule": {}}
+
+        with patch.object(client, "_make_request", new=AsyncMock(side_effect=fake)):
+            await client.async_update_vehicle_battery()
+            await client.async_get_charge_session()
+        self.assertEqual(client.battery, 1.0)
+
+    def test_newer_session_car_reading_beats_older_refresh(self):
+        client = OhmeApiClient("test@example.com", "password")
+        client._cars = [{"id": "car123"}]
+        client._vehicle_reading = ("car123", client._battery_reading({**CAR_SOC, "percent": 15.0, "timestamp": 1793870000000}))
+        client._charge_session = {"car": {"batterySoc": CAR_SOC}, "batterySoc": SESSION_SOC}
+        # CAR_SOC (20 %) is newer; the extrapolated SESSION_SOC is ignored.
+        self.assertEqual(client.battery_reading.percent, 20.0)
+
+    def test_refresh_of_other_car_ignored(self):
+        client = OhmeApiClient("test@example.com", "password")
+        client._cars = [{"id": "carB"}]
+        client._vehicle_reading = ("carA", client._battery_reading({**CAR_SOC, "percent": 80.0, "timestamp": 1795953066000}))
+        client._charge_session = {"car": {"batterySoc": CAR_SOC}, "batterySoc": None}
+        self.assertEqual(client.battery_reading.percent, 20.0)
+
+    def test_reading_without_timestamp_loses(self):
+        client = OhmeApiClient("test@example.com", "password")
+        client._charge_session = {
+            "car": {"batterySoc": {**CAR_SOC, "percent": 50.0, "timestamp": None}},
+            "batterySoc": {**CAR_SOC, "percent": 30.0},
+        }
+        self.assertEqual(client.battery_reading.percent, 30.0)
