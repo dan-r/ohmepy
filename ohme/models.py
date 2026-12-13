@@ -26,6 +26,17 @@ class ChargerMode(Enum):
     PAUSED = "paused"
 
 
+class ChargePriority(Enum):
+    """Intelligent Octopus Go 'Prioritise' setting.
+
+    OFF_PEAK_COST keeps smart charging within the off-peak allowance (6 hours
+    a day on IOG). CHARGE_TARGET keeps charging past it to reach the target.
+    """
+
+    OFF_PEAK_COST = "PRIORITISE_OFF_PEAK_COST"
+    CHARGE_TARGET = "PRIORITISE_CHARGE_TARGET"
+
+
 class SummaryGranularity(Enum):
     """Granularity for charge summary data."""
 
