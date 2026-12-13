@@ -18,6 +18,7 @@ from .models import (
     SummaryGranularity,
     ChargeSummary,
     ChargerPower,
+    ChargePriority,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +50,8 @@ class OhmeApiClient:
         self._configuration: dict[str, bool | str] = {}
         self.cap_available: bool = True
         self.cap_enabled: bool = False
+        self.charge_priority: Optional[ChargePriority] = None
+        self.off_peak_quota: Optional[int] = None
         self.available: bool = False
 
         # Authentication
@@ -374,6 +377,19 @@ class OhmeApiClient:
         )
         return bool(result)
 
+    async def async_set_charge_priority(
+        self, priority: ChargePriority | str
+    ) -> bool:
+        """Set the Intelligent Octopus Go 'Prioritise' setting."""
+        if isinstance(priority, str):
+            priority = ChargePriority(priority)
+
+        await self._make_request(
+            "PUT", f"/v2/users/me/settings/off-peak-quota-duration/{priority.value}"
+        )
+        self.charge_priority = priority
+        return True
+
     async def async_set_mode(self, mode: ChargerMode | str) -> None:
         """Set charger mode."""
         if isinstance(mode, str):
@@ -624,6 +640,18 @@ class OhmeApiClient:
 
         if resp["tariff"] is not None and resp["tariff"]["dsrTariff"]:
             self.cap_available = False
+
+        # Intelligent Octopus Go 'Prioritise' setting. Absent on other tariffs.
+        quota = (resp.get("smartElectricitySupplierIntegration") or {}).get(
+            "offPeakQuotaConfig"
+        ) or {}
+        try:
+            self.charge_priority = ChargePriority(quota.get("currentValue"))
+        except ValueError:
+            self.charge_priority = None
+        self.off_peak_quota = quota.get("durationS")
+        if self.charge_priority is not None:
+            self._capabilities["charge_priority"] = True
 
         solar_modes = device["modelCapabilities"].get("solarModes")
         if isinstance(solar_modes, list) and len(solar_modes) > 0:
