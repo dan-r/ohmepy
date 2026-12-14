@@ -349,17 +349,27 @@ class OhmeApiClient:
 
     async def async_pause_charge(self) -> bool:
         """Pause an ongoing charge"""
-        result = await self._make_request(
+        # On a finished session the stop call starts a new charge instead, so
+        # check the current session first. The cached one can still say
+        # finished right after a new session started.
+        await self.async_get_charge_session()
+        if self._charge_session.get("mode") == "FINISHED_CHARGE":
+            _LOGGER.debug("Charge session finished, not sending stop")
+            return True
+
+        # The response body is empty; errors raise in _make_request.
+        await self._make_request(
             "POST", f"/v1/chargeSessions/{self.session_id or self.serial}/stop", skip_json=True
         )
-        return bool(result)
+        return True
 
     async def async_resume_charge(self) -> bool:
         """Resume a paused charge"""
-        result = await self._make_request(
+        # The response body is empty; errors raise in _make_request.
+        await self._make_request(
             "POST", f"/v1/chargeSessions/{self.session_id or self.serial}/resume", skip_json=True
         )
-        return bool(result)
+        return True
 
     async def async_approve_charge(self) -> bool:
         """Approve a charge"""
